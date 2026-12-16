@@ -41,6 +41,14 @@ function extractFunctionSelectors(bytecode){
   }
   return [...found];
 }
+const RISK_WEIGHTS = {"8da5cb5b":1,"f2fde38b":2,"715018a6":1,"3659cfe6":3,"4f1ef286":3,"8456cb59":1,"3f4ba83a":1,"40c10f19":2,"2f2ff15d":2,"d547741f":1,"a22cb465":2};
+function assessRisk(selectors,proxyEntries){
+  let score=0;const reasons=[];
+  for(const selector of selectors){const weight=RISK_WEIGHTS[selector]||0;if(weight){score+=weight;reasons.push(FUNCTION_SELECTOR_SIGNALS[selector].name+" (+"+weight+")")}}
+  for(const entry of proxyEntries){if(entry.value&&BigInt(entry.value)!==0n&&["implementation","admin","beacon"].includes(entry.name)){score+=2;reasons.push("EIP-1967 "+entry.name+" slot populated (+2)")}}
+  const level=score>=7?"High":score>=3?"Medium":"Low";
+  return {score,level,kind:level==="Low"?"good":"flag",reasons};
+}
 function addSignal(list,title,detail,kind="good"){const item=document.createElement("article");item.className="signal-item "+kind;const heading=document.createElement("strong");heading.textContent=title;const body=document.createElement("p");body.textContent=detail;item.append(heading,body);list.appendChild(item)}
 async function scanContract(){
   const button=$("scan-contract"),panel=$("contract-results"),status=$("scanner-status");
@@ -62,7 +70,13 @@ async function scanContract(){
     for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["FUNCTION SIGNALS",selectorMatches.length+" recognized"],["RPC","Read only"]]){
       const chip=document.createElement("span");chip.className="scan-chip";chip.textContent=label+": "+value;summary.appendChild(chip)
     }
-    panel.appendChild(summary);
+    panel.appendChild(summary); 
+    const risk=assessRisk(selectorMatches,entries);
+    const riskCard=document.createElement("article");riskCard.className="signal-item "+risk.kind;
+    const riskTitle=document.createElement("strong");riskTitle.textContent="Heuristic risk level: "+risk.level+" · "+risk.score+" points";
+    const riskText=document.createElement("p");riskText.textContent=risk.reasons.length?"Signals contributing to this score: "+risk.reasons.join("; ")+".":"No recognized elevated-risk selectors or standard proxy slots were detected.";
+    const riskNote=document.createElement("p");riskNote.textContent="Triage indicator only. The scanner cannot verify who can call these methods or whether access controls are correctly enforced.";
+    riskCard.append(riskTitle,riskText,riskNote);panel.appendChild(riskCard);
     const list=document.createElement("div");list.className="signal-list";
     addSignal(list,"Deployed bytecode detected",codeBytes.toLocaleString("en-US")+" bytes of runtime bytecode were returned by eth_getCode.","good");
     if(selectorMatches.length){
@@ -116,7 +130,7 @@ async function scanContract(){
       }
     }
     if(!populated.length&&entries.every(x=>!x.error))addSignal(list,"No standard EIP-1967 proxy slots detected","The three checked EIP-1967 slots are zero. Other proxy designs or custom storage layouts may still exist.","good");
-    addSignal(list,"Limits of this scan","This scanner checks three standard EIP-1967 slots, optionally inspects a detected beacon, and looks for selected function selectors in PUSH4 instructions. Selector matches are heuristic: they do not prove a function is externally callable or reveal its access controls. The scanner does not decompile bytecode, inspect source code, test live token approvals, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
+    addSignal(list,"Limits of this scan","This scanner checks three standard EIP-1967 slots, optionally inspects a detected beacon, looks for selected function selectors in PUSH4 instructions, and calculates a heuristic triage score. The score is not a vulnerability verdict: selector matches do not prove a function is externally callable or reveal its access controls. The scanner does not decompile bytecode, inspect source code, test live token approvals, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
     panel.appendChild(list);status.textContent="Scan finished. "+populated.length+" populated standard proxy slot(s) found.";
   }catch(error){panel.textContent="Contract scan failed: "+error.message;status.textContent="Scan failed."}
   finally{button.disabled=!inspectedContract;button.textContent="Scan inspected contract →"}
