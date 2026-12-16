@@ -19,37 +19,69 @@ function addSignal(list,title,detail,kind="good"){const item=document.createElem
 async function scanContract(){
   const button=$("scan-contract"),panel=$("contract-results"),status=$("scanner-status");
   if(!inspectedContract)return;
-  button.disabled=true;button.textContent="Scanning…";status.textContent="Reading EIP-1967 storage slots from LitVM…";panel.className="inspection";panel.textContent="Checking deployed bytecode and proxy storage slots…";
+  button.disabled=true;button.textContent="Scanning…";status.textContent="Reading EIP-1967 slots and beacon details from LitVM…";panel.className="inspection";panel.textContent="Checking deployed bytecode, proxy storage slots and any detected beacon…";
   try{
     const codeBytes=(inspectedContract.code.length-2)/2;
     const entries=await Promise.all(Object.entries(EIP1967_SLOTS).map(async([name,slot])=>{
       try{
         const value=await rpc("eth_getStorageAt",[inspectedContract.address,slot,"latest"]);
         return {name,slot,value};
-      }catch(error){
-        return {name,slot,error};
-      }
+      }catch(error){return {name,slot,error}}
     }));
+    const populated=entries.filter(x=>x.value&&BigInt(x.value)!==0n);
     panel.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="Contract signal scan complete";heading.className="ok";panel.appendChild(heading);
     const summary=document.createElement("div");summary.className="scan-summary";
-    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",entries.filter(x=>x.value&&BigInt(x.value)!==0n).length+" populated"],["RPC", "Read only"]]){
+    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["RPC","Read only"]]){
       const chip=document.createElement("span");chip.className="scan-chip";chip.textContent=label+": "+value;summary.appendChild(chip)
     }
     panel.appendChild(summary);
     const list=document.createElement("div");list.className="signal-list";
     addSignal(list,"Deployed bytecode detected",codeBytes.toLocaleString("en-US")+" bytes of runtime bytecode were returned by eth_getCode.","good");
-    const populated=entries.filter(x=>x.value&&BigInt(x.value)!==0n);
     for(const entry of entries){
       if(entry.error){addSignal(list,"EIP-1967 "+entry.name+" slot unavailable",entry.error.message||"The RPC did not return this storage slot.","flag");continue}
       const raw=entry.value.toLowerCase(),addressPart="0x"+raw.slice(-40),isSet=BigInt(raw)!==0n;
-      if(isSet){
-        const detail=entry.name==="implementation"?"A non-zero implementation slot was found. This is a proxy-related signal; verify the implementation address and upgrade controls.":entry.name==="admin"?"A non-zero admin slot was found. This indicates an admin address is configured; it does not establish whether control is safe.":"A non-zero beacon slot was found. This is a beacon-proxy-related signal; verify the beacon and its implementation.";
-        addSignal(list,"EIP-1967 "+entry.name+" slot populated",detail+" Stored address: "+addressPart,"flag");
-      }else addSignal(list,"EIP-1967 "+entry.name+" slot is zero","No value was found in this standard proxy storage slot. This does not rule out other proxy patterns.","good");
+      if(!isSet){addSignal(list,"EIP-1967 "+entry.name+" slot is zero","No value was found in this standard proxy storage slot. This does not rule out other proxy patterns.","good");continue}
+      const detail=entry.name==="implementation"?"A non-zero implementation slot was found. This is a proxy-related signal; verify the implementation address and upgrade controls.":entry.name==="admin"?"A non-zero admin slot was found. This indicates an admin address is configured; it does not establish whether control is safe.":"A non-zero beacon slot was found. The scanner will now inspect the beacon contract.";
+      addSignal(list,"EIP-1967 "+entry.name+" slot populated",detail+" Stored address: "+addressPart,"flag");
+      if(entry.name==="beacon"){
+        try{
+          const beaconCode=await rpc("eth_getCode",[addressPart,"latest"]);
+          if(!beaconCode||beaconCode==="0x"||beaconCode==="0x0"){
+            addSignal(list,"Beacon address has no deployed bytecode","No runtime bytecode was returned for the address stored in the EIP-1967 beacon slot: "+addressPart,"flag");
+          }else{
+            addSignal(list,"Beacon contract bytecode detected",(beaconCode.length-2)/2+" bytes at "+addressPart,"good");
+            try{
+              const result=await rpc("eth_call",[{to:addressPart,data:"0x5c60da1b"},"latest"]);
+              if(typeof result==="string"&&/^0x[0-9a-fA-F]{64}$/.test(result)){
+                const implementationAddress="0x"+result.slice(-40);
+                if(/^0x0{40}$/i.test(implementationAddress)){
+                  addSignal(list,"Beacon implementation is zero","The beacon implementation() call returned the zero address. This is not a usable implementation address.","flag");
+                }else{
+                  addSignal(list,"Beacon implementation returned", "implementation() returned "+implementationAddress+".","flag");
+                  try{
+                    const implementationCode=await rpc("eth_getCode",[implementationAddress,"latest"]);
+                    if(implementationCode&&implementationCode!=="0x"&&implementationCode!=="0x0"){
+                      addSignal(list,"Implementation bytecode detected",(implementationCode.length-2)/2+" bytes at "+implementationAddress,"good");
+                    }else{
+                      addSignal(list,"Implementation has no bytecode","No runtime bytecode was returned for "+implementationAddress+".","flag");
+                    }
+                  }catch(codeError){addSignal(list,"Implementation bytecode check unavailable",codeError.message||"Could not read implementation bytecode.","flag")}
+                }
+              }else{
+                addSignal(list,"Beacon implementation response unexpected","The eth_call response was not a single ABI-encoded address. Returned: "+String(result).slice(0,120),"flag");
+              }
+            }catch(callError){
+              addSignal(list,"Beacon implementation() call failed",callError.message||"The beacon did not return an implementation address using implementation().","flag");
+            }
+          }
+        }catch(beaconError){
+          addSignal(list,"Beacon bytecode check unavailable",beaconError.message||"Could not inspect the beacon address.","flag");
+        }
+      }
     }
     if(!populated.length&&entries.every(x=>!x.error))addSignal(list,"No standard EIP-1967 proxy slots detected","The three checked EIP-1967 slots are zero. Other proxy designs or custom storage layouts may still exist.","good");
-    addSignal(list,"Limits of this scan","This scanner does not decompile bytecode, inspect source code, test permissions, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
+    addSignal(list,"Limits of this scan","This scanner checks three standard EIP-1967 slots and, when a beacon slot is populated, attempts a read-only implementation() call and bytecode checks. It does not decompile bytecode, inspect source code, test permissions, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
     panel.appendChild(list);status.textContent="Scan finished. "+populated.length+" populated standard proxy slot(s) found.";
   }catch(error){panel.textContent="Contract scan failed: "+error.message;status.textContent="Scan failed."}
   finally{button.disabled=!inspectedContract;button.textContent="Scan inspected contract →"}
