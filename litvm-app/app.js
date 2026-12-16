@@ -1,5 +1,6 @@
 const LITVM = {chainId:"0x1159",chainIdDecimal:4441,chainName:"LitVM LiteForge",nativeCurrency:{name:"zkLTC",symbol:"zkLTC",decimals:18},rpcUrls:["https://rpc.testnet.liteforge.zeeve.net/"],blockExplorerUrls:["https://explorer.testnet.liteforge.zeeve.net/"]};
-const RPC=LITVM.rpcUrls[0], $=id=>document.getElementById(id);\nlet inspectedContract=null;
+const RPC=LITVM.rpcUrls[0], $=id=>document.getElementById(id);
+let inspectedContract=null;
 async function rpc(method,params=[]){const response=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});if(!response.ok)throw new Error("RPC HTTP "+response.status);const payload=await response.json();if(payload.error)throw new Error(payload.error.message||"RPC request failed");return payload.result}
 function shortAddress(address){return address.slice(0,8)+"…"+address.slice(-6)}
 function validAddress(value){return /^0x[a-fA-F0-9]{40}$/.test(value)}
