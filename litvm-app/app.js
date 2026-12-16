@@ -58,7 +58,8 @@ async function scanContract(){
     panel.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="Contract signal scan complete";heading.className="ok";panel.appendChild(heading);
     const summary=document.createElement("div");summary.className="scan-summary";
-    const selectorMatches=extractFunctionSelectors(inspectedContract.code).filter(selector=>FUNCTION_SELECTOR_SIGNALS[selector]);\n    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["FUNCTION SIGNALS",selectorMatches.length+" recognized"],["RPC","Read only"]]){
+    const selectorMatches=extractFunctionSelectors(inspectedContract.code).filter(selector=>FUNCTION_SELECTOR_SIGNALS[selector]);
+    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["FUNCTION SIGNALS",selectorMatches.length+" recognized"],["RPC","Read only"]]){
       const chip=document.createElement("span");chip.className="scan-chip";chip.textContent=label+": "+value;summary.appendChild(chip)
     }
     panel.appendChild(summary);
