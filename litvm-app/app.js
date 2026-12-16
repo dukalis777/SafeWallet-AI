@@ -15,6 +15,32 @@ const EIP1967_SLOTS = {
   admin:"0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103",
   beacon:"0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"
 };
+const FUNCTION_SELECTOR_SIGNALS = {
+  "8da5cb5b": {name:"owner()", detail:"Ownership-related selector found. Check who controls the owner account and what privileged methods it can call.", kind:"flag"},
+  "f2fde38b": {name:"transferOwnership(address)", detail:"Ownership transfer selector found. This may allow control to be moved to another address.", kind:"flag"},
+  "715018a6": {name:"renounceOwnership()", detail:"Ownership renunciation selector found. Check whether renouncing ownership could permanently disable administration.", kind:"flag"},
+  "3659cfe6": {name:"upgradeTo(address)", detail:"Upgrade selector found. Verify who is authorized to change the implementation.", kind:"flag"},
+  "4f1ef286": {name:"upgradeToAndCall(address,bytes)", detail:"Upgrade-and-call selector found. Review upgrade authorization and initialization behavior.", kind:"flag"},
+  "8456cb59": {name:"pause()", detail:"Pause selector found. Determine who can pause the contract and what functionality is affected.", kind:"flag"},
+  "3f4ba83a": {name:"unpause()", detail:"Unpause selector found. Determine who can restore paused functionality.", kind:"flag"},
+  "40c10f19": {name:"mint(address,uint256)", detail:"Mint selector found. Check access control and whether token supply can be increased without limits.", kind:"flag"},
+  "2f2ff15d": {name:"grantRole(bytes32,address)", detail:"Role-granting selector found. Review who can grant privileged roles.", kind:"flag"},
+  "d547741f": {name:"revokeRole(bytes32,address)", detail:"Role-revocation selector found. Review role administration and recovery controls.", kind:"flag"},
+  "095ea7b3": {name:"approve(address,uint256)", detail:"ERC-20 approval selector found. This is common token functionality, not proof of an unsafe allowance.", kind:"good"},
+  "dd62ed3e": {name:"allowance(address,address)", detail:"ERC-20 allowance query selector found. The scanner can identify the method, but does not infer a user's live approvals.", kind:"good"},
+  "a22cb465": {name:"setApprovalForAll(address,bool)", detail:"NFT operator-approval selector found. Review which operators can be approved and how approvals are revoked.", kind:"flag"}
+};
+function extractFunctionSelectors(bytecode){
+  const hex=bytecode.startsWith("0x")?bytecode.slice(2):bytecode;
+  const found=new Set();
+  for(let offset=0;offset+2<=hex.length;){
+    const opcode=Number.parseInt(hex.slice(offset,offset+2),16);
+    offset+=2;
+    if(opcode===0x63&&offset+8<=hex.length){found.add(hex.slice(offset,offset+8).toLowerCase());offset+=8;continue}
+    if(opcode>=0x60&&opcode<=0x7f){offset+=(opcode-0x5f)*2}
+  }
+  return [...found];
+}
 function addSignal(list,title,detail,kind="good"){const item=document.createElement("article");item.className="signal-item "+kind;const heading=document.createElement("strong");heading.textContent=title;const body=document.createElement("p");body.textContent=detail;item.append(heading,body);list.appendChild(item)}
 async function scanContract(){
   const button=$("scan-contract"),panel=$("contract-results"),status=$("scanner-status");
@@ -32,12 +58,20 @@ async function scanContract(){
     panel.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="Contract signal scan complete";heading.className="ok";panel.appendChild(heading);
     const summary=document.createElement("div");summary.className="scan-summary";
-    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["RPC","Read only"]]){
+    const selectorMatches=extractFunctionSelectors(inspectedContract.code).filter(selector=>FUNCTION_SELECTOR_SIGNALS[selector]);\n    for(const [label,value] of [["BYTECODE",codeBytes.toLocaleString("en-US")+" bytes"],["PROXY SLOTS",populated.length+" populated"],["FUNCTION SIGNALS",selectorMatches.length+" recognized"],["RPC","Read only"]]){
       const chip=document.createElement("span");chip.className="scan-chip";chip.textContent=label+": "+value;summary.appendChild(chip)
     }
     panel.appendChild(summary);
     const list=document.createElement("div");list.className="signal-list";
     addSignal(list,"Deployed bytecode detected",codeBytes.toLocaleString("en-US")+" bytes of runtime bytecode were returned by eth_getCode.","good");
+    if(selectorMatches.length){
+      for(const selector of selectorMatches){
+        const signal=FUNCTION_SELECTOR_SIGNALS[selector];
+        addSignal(list,"Function selector observed: "+signal.name,signal.detail+" Selector: 0x"+selector,signal.kind);
+      }
+    }else{
+      addSignal(list,"No recognized function selectors found","No selectors from the scanner's current reference list were found in PUSH4 instructions. This does not mean the contract has no callable functions.","good");
+    }
     for(const entry of entries){
       if(entry.error){addSignal(list,"EIP-1967 "+entry.name+" slot unavailable",entry.error.message||"The RPC did not return this storage slot.","flag");continue}
       const raw=entry.value.toLowerCase(),addressPart="0x"+raw.slice(-40),isSet=BigInt(raw)!==0n;
@@ -81,7 +115,7 @@ async function scanContract(){
       }
     }
     if(!populated.length&&entries.every(x=>!x.error))addSignal(list,"No standard EIP-1967 proxy slots detected","The three checked EIP-1967 slots are zero. Other proxy designs or custom storage layouts may still exist.","good");
-    addSignal(list,"Limits of this scan","This scanner checks three standard EIP-1967 slots and, when a beacon slot is populated, attempts a read-only implementation() call and bytecode checks. It does not decompile bytecode, inspect source code, test permissions, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
+    addSignal(list,"Limits of this scan","This scanner checks three standard EIP-1967 slots, optionally inspects a detected beacon, and looks for selected function selectors in PUSH4 instructions. Selector matches are heuristic: they do not prove a function is externally callable or reveal its access controls. The scanner does not decompile bytecode, inspect source code, test live token approvals, detect all proxy patterns, or prove that a contract is safe. Treat each finding as a signal for manual review.","flag");
     panel.appendChild(list);status.textContent="Scan finished. "+populated.length+" populated standard proxy slot(s) found.";
   }catch(error){panel.textContent="Contract scan failed: "+error.message;status.textContent="Scan failed."}
   finally{button.disabled=!inspectedContract;button.textContent="Scan inspected contract →"}
