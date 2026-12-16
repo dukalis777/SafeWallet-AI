@@ -22,7 +22,14 @@ async function scanContract(){
   button.disabled=true;button.textContent="Scanning…";status.textContent="Reading EIP-1967 storage slots from LitVM…";panel.className="inspection";panel.textContent="Checking deployed bytecode and proxy storage slots…";
   try{
     const codeBytes=(inspectedContract.code.length-2)/2;
-    const entries=await Promise.all(Object.entries(EIP1967_SLOTS).map(async([name,slot])=>({name,slot,value:await rpc("eth_getStorageAt",[inspectedContract.address,slot,"latest"])}).catch(error=>({name,slot,error}))));
+    const entries=await Promise.all(Object.entries(EIP1967_SLOTS).map(async([name,slot])=>{
+      try{
+        const value=await rpc("eth_getStorageAt",[inspectedContract.address,slot,"latest"]);
+        return {name,slot,value};
+      }catch(error){
+        return {name,slot,error};
+      }
+    }));
     panel.replaceChildren();
     const heading=document.createElement("strong");heading.textContent="Contract signal scan complete";heading.className="ok";panel.appendChild(heading);
     const summary=document.createElement("div");summary.className="scan-summary";
