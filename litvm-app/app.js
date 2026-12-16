@@ -12,7 +12,7 @@ async function inspectAddress(event){event.preventDefault();const address=$("add
 $("scan-contract").addEventListener("click",scanContract);$("connect").addEventListener("click",connectWallet);$("switch").addEventListener("click",switchNetwork);$("inspect-form").addEventListener("submit",inspectAddress);if(window.ethereum){window.ethereum.on?.("accountsChanged",accounts=>{$("wallet-status").textContent=accounts.length?"Connected: "+shortAddress(accounts[0]):"Wallet disconnected."});window.ethereum.on?.("chainChanged",refreshNetwork)}refreshNetwork();setInterval(refreshNetwork,30000);
 const EIP1967_SLOTS = {
   implementation:"0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
-  admin:"0xb53127684a568b3173ae13b9f8a6016e019000000000000000000000000000000",
+  admin:"0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103",
   beacon:"0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"
 };
 function addSignal(list,title,detail,kind="good"){const item=document.createElement("article");item.className="signal-item "+kind;const heading=document.createElement("strong");heading.textContent=title;const body=document.createElement("p");body.textContent=detail;item.append(heading,body);list.appendChild(item)}
